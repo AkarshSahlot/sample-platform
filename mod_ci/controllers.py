@@ -2410,16 +2410,16 @@ def progress_type_request(log, test, test_id, request) -> bool:
         if last_status < current_status:
             # get GCP VM instance start time for finding GCP VM instance preparation time
             gcp_instance_entry = GcpInstance.query.filter(GcpInstance.test_id == test_id).first()
-
-            if status == TestStatus.testing:
-                log.info(f'[Test: {test_id}] Preparation finished')
-                prep_finish_time = datetime.datetime.now()
-                # save preparation finish time
-                gcp_instance_entry.timestamp_prep_finished = prep_finish_time
-                safe_db_commit(g.db, f"saving prep finish time for test {test_id}")
-                # set time taken in seconds to do preparation
-                time_diff = (prep_finish_time - gcp_instance_entry.timestamp).total_seconds()
-                set_avg_time(test.platform, "prep", time_diff)
+            if gcp_instance_entry is not None:
+                if status == TestStatus.testing:
+                    log.info(f'[Test: {test_id}] Preparation finished')
+                    prep_finish_time = datetime.datetime.now()
+                    # save preparation finish time
+                    gcp_instance_entry.timestamp_prep_finished = prep_finish_time
+                    safe_db_commit(g.db, f"saving prep finish time for test {test_id}")
+                    # set time taken in seconds to do preparation
+                    time_diff = (prep_finish_time - gcp_instance_entry.timestamp).total_seconds()
+                    set_avg_time(test.platform, "prep", time_diff)
 
     progress = TestProgress(test.id, status, message)
     g.db.add(progress)
