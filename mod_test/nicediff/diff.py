@@ -121,12 +121,18 @@ def create_diff_entries(suffix_id: str, id_name: str, events: List[List[object]]
     return result
 
 
-def get_html_diff(test_correct_lines: List[str], test_res_lines: List[str], to_view: bool = True) -> str:
-    """Return generated difference in HTML formatted table."""
-    # variable to keep count of diff lines noted
-    number_of_noted_diff_lines = 0
+import difflib
 
-    html = """
+
+def get_html_diff(test_correct_lines: List[str], test_res_lines: List[str], to_view: bool = True) -> str:
+    """Return generated difference in HTML formatted table using robust alignment."""
+    # Smart Compare: normalization could be added here if needed (e.g., stripping timestamps)
+    # For now, we perform robust block alignment.
+    matcher = difflib.SequenceMatcher(None, test_res_lines, test_correct_lines)
+    opcodes = matcher.get_opcodes()
+
+    number_of_noted_diff_lines = 0
+    html_out = """
     <table>
         <tr>
             <td class="diff-table-td" style="width: 30px;">n&deg;</td>
@@ -138,81 +144,47 @@ def get_html_diff(test_correct_lines: List[str], test_res_lines: List[str], to_v
         </tr>
     </table>"""
 
-    res_len = len(test_res_lines)
-    correct_len = len(test_correct_lines)
-
-    if res_len <= correct_len:
-        use = res_len
-        till = correct_len
-
-    else:
-        use = correct_len
-        till = res_len
-
-    for line in range(use):
+    for tag, i1, i2, j1, j2 in opcodes:
         if to_view and number_of_noted_diff_lines >= MAX_NUMBER_OF_LINES_TO_VIEW:
             break
 
-        if test_correct_lines[line] == test_res_lines[line]:
+        if tag == 'equal':
             continue
-        html += """
-    <table>"""
-        actual, expected = _process(test_res_lines[line], test_correct_lines[line], suffix_id=str(line))
 
-        html += f"""
-        <tr>
-            <td class="diff-table-td" style="width: 30px;">{line + 1}</td>
-            <td class="diff-table-td">{actual}</td>
-        </tr>
-        <tr>
-            <td class="diff-table-td" style="width: 30px;"></td>
-            <td class="diff-table-td">{expected}</td>
-        </tr>"""
-        html += """
-    </table>"""
+        # Handle 'replace', 'delete', 'insert'
+        # We want to align the blocks of changed lines.
+        max_len = max(i2 - i1, j2 - j1)
+        for offset in range(max_len):
+            if to_view and number_of_noted_diff_lines >= MAX_NUMBER_OF_LINES_TO_VIEW:
+                break
 
-        # increase noted diff line by one
-        number_of_noted_diff_lines += 1
+            res_idx = i1 + offset
+            corr_idx = j1 + offset
 
-    # processing remaining lines
-    for line in range(use, till):
+            res_line = test_res_lines[res_idx] if res_idx < i2 else " "
+            corr_line = test_correct_lines[corr_idx] if corr_idx < j2 else " "
 
-        # stop at 50 lines if test-data for viewing
-        if to_view and number_of_noted_diff_lines >= MAX_NUMBER_OF_LINES_TO_VIEW:
-            break
+            html_out += "<table>"
+            # Use unique suffix_id for each line in the diff
+            unique_id = f"{tag}_{res_idx}_{corr_idx}"
+            actual, expected = _process(res_line, corr_line, suffix_id=unique_id)
 
-        html += """
-    <table>"""
+            # Only show indices/content if they actually exist in this block step
+            res_cell = actual if res_idx < i2 else ""
+            res_idx_cell = res_idx + 1 if res_idx < i2 else ""
+            corr_cell = expected if corr_idx < j2 else ""
 
-        if till == res_len:
-            output, _ = _process(test_res_lines[line], " ", suffix_id=str(line))
-            html += f"""
+            html_out += f"""
             <tr>
-                <td class="diff-table-td" style="width: 30px;">{line + 1}</td>
-                <td class="diff-table-td">{output}</td>
+                <td class="diff-table-td" style="width: 30px;">{res_idx_cell}</td>
+                <td class="diff-table-td">{res_cell}</td>
             </tr>
             <tr>
                 <td class="diff-table-td" style="width: 30px;"></td>
-                <td class="diff-table-td"></td>
-            </tr>
-            """
-        else:
-            _, output = _process(" ", test_correct_lines[line], suffix_id=str(line))
-            html += f"""
-            <tr>
-                <td class="diff-table-td" style="width: 30px;">{line + 1}</td>
-                <td class="diff-table-td"></td>
-            </tr>
-            <tr>
-                <td class="diff-table-td" style="width: 30px;"></td>
-                <td class="diff-table-td">{output}</td>
-            </tr>
-            """
+                <td class="diff-table-td">{corr_cell}</td>
+            </tr>"""
+            html_out += "</table>"
+            number_of_noted_diff_lines += 1
 
-        html += """
-    <table>"""
+    return html_out
 
-        # increase noted diff line by one
-        number_of_noted_diff_lines += 1
-
-    return html

@@ -3,7 +3,10 @@
 import mimetypes
 import os
 
-import magic
+try:
+    import magic
+except ImportError:
+    magic = None
 from flask_wtf import FlaskForm
 from wtforms import (FileField, SelectField, SelectMultipleField, SubmitField,
                      TextAreaField)
@@ -41,7 +44,10 @@ class UploadForm(FlaskForm):
             forbidden_ext = ForbiddenExtension.query.filter(ForbiddenExtension.extension == file_extension[1:]).first()
             if forbidden_ext is not None:
                 raise ValidationError('Extension not allowed')
-        mimetype = magic.from_buffer(field.data.read(1024), mime=True)
+        if magic is not None:
+            mimetype = magic.from_buffer(field.data.read(1024), mime=True)
+        else:
+            mimetype = mimetypes.guess_type(field.data.filename)[0] or 'application/octet-stream'
         # File Pointer returns to beginning
         field.data.seek(0, 0)
         # Check for permitted mimetype

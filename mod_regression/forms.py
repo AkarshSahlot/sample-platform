@@ -5,7 +5,7 @@ from wtforms import (HiddenField, IntegerField, SelectField, StringField,
                      SubmitField, TextAreaField)
 from wtforms.validators import DataRequired, InputRequired, Length
 
-from mod_regression.models import InputType, OutputType
+from mod_regression.models import InputType, OutputType, RegressionTestStatus
 
 
 class AddCategoryForm(FlaskForm):
@@ -36,6 +36,12 @@ class CommonTestForm(FlaskForm):
     )
     category_id = SelectField("Category", coerce=int)
     expected_rc = IntegerField("Expected Runtime Code", [InputRequired(message="Expected Runtime Code can't be empty")])
+    status = SelectField(
+        "Status",
+        [DataRequired(message="Status is not selected")],
+        coerce=str,
+        choices=[(s.value, s.description) for s in RegressionTestStatus]
+    )
 
 
 class AddTestForm(CommonTestForm):

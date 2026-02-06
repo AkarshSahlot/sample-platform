@@ -25,6 +25,7 @@ from exceptions import (IncompleteConfigException, MissingConfigError,
 from log_configuration import LogConfiguration
 from mailer import Mailer
 from mod_auth.controllers import mod_auth
+from mod_bisect.controllers import mod_bisect
 from mod_ci.controllers import mod_ci
 from mod_customized.controllers import mod_customized
 from mod_health.controllers import mod_health
@@ -36,6 +37,9 @@ from mod_upload.controllers import mod_upload
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app)  # type: ignore[method-assign]
+
+
+
 # Load config
 try:
     config = parse_config('config')
@@ -60,10 +64,20 @@ log_configuration = LogConfiguration(app.root_path,
                                      app.config['DEBUG'])
 log = log_configuration.create_logger("Platform")
 
-# Create bucket objext using GCS storage client
-sa_file = os.path.join(app.config.get('INSTALL_FOLDER', ''), app.config.get('SERVICE_ACCOUNT_FILE', ''))
-storage_client = Client.from_service_account_json(sa_file)
-storage_client_bucket = storage_client.bucket(app.config.get('GCS_BUCKET_NAME', ''))
+# Create bucket object using GCS storage client
+try:
+    sa_file = os.path.join(app.config.get('INSTALL_FOLDER', ''), app.config.get('SERVICE_ACCOUNT_FILE', ''))
+    if os.path.exists(sa_file):
+        storage_client = Client.from_service_account_json(sa_file)
+        storage_client_bucket = storage_client.bucket(app.config.get('GCS_BUCKET_NAME', ''))
+    else:
+        log.warning(f"Service account file '{sa_file}' not found. GCS features will be disabled.")
+        storage_client = None
+        storage_client_bucket = None
+except Exception as e:
+    log.warning(f"Failed to initialize GCS client: {e}. GCS features will be disabled.")
+    storage_client = None
+    storage_client_bucket = None
 
 # Save build commit
 repo = git.Repo(app.config.get('INSTALL_FOLDER', ''))
@@ -128,6 +142,7 @@ def sub_menu_open(menu_entries: List[Dict[str, str]], active_route: str) -> bool
 
 app.jinja_env.globals.update(sub_menu_open=sub_menu_open)
 app.jinja_env.add_extension('jinja2.ext.loopcontrols')
+app.jinja_env.add_extension('jinja2.ext.do')
 
 
 def date_time_format(value: datetime, fmt: str = '%Y-%m-%d %H:%M:%S') -> str:
@@ -265,6 +280,7 @@ def teardown(exception: Optional[Exception]):
 
 # Register blueprints
 app.register_blueprint(mod_auth, url_prefix='/account')
+app.register_blueprint(mod_bisect)
 app.register_blueprint(mod_upload, url_prefix='/upload')
 app.register_blueprint(mod_regression, url_prefix='/regression')
 app.register_blueprint(mod_sample, url_prefix='/sample')
@@ -273,3 +289,6 @@ app.register_blueprint(mod_test, url_prefix="/test")
 app.register_blueprint(mod_ci)
 app.register_blueprint(mod_customized, url_prefix='/custom')
 app.register_blueprint(mod_health)
+
+if __name__ == '__main__':
+    app.run(debug=True, host='0.0.0.0', port=5000)

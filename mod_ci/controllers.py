@@ -42,7 +42,7 @@ from mod_ci.models import (BlockedUsers, CategoryTestInfo, GcpInstance,
 from mod_customized.models import CustomizedTest
 from mod_home.models import CCExtractorVersion, GeneralData
 from mod_regression.models import (Category, RegressionTest,
-                                   RegressionTestOutput)
+                                   RegressionTestOutput, RegressionTestStatus)
 from mod_sample.models import Issue
 from mod_test.controllers import get_test_results
 from mod_test.models import (Fork, Test, TestPlatform, TestProgress,
@@ -244,6 +244,7 @@ class Workflow_builds(DeclEnum):
 
     LINUX = "Build CCExtractor on Linux"
     WINDOWS = "Build CCExtractor on Windows"
+    MAC = "Build CCExtractor on Mac"
 
 
 class Artifact_names(DeclEnum):
@@ -251,6 +252,7 @@ class Artifact_names(DeclEnum):
 
     linux = "CCExtractor Linux build"
     windows = "CCExtractor Windows Release build"
+    mac = "CCExtractor Mac build"
 
 
 def is_valid_commit_hash(commit: Optional[str]) -> bool:
@@ -314,8 +316,10 @@ def find_artifact_for_commit(repository, commit_sha: str, platform: Any, log) ->
     """
     if platform == TestPlatform.linux:
         artifact_name = Artifact_names.linux
-    else:
+    elif platform == TestPlatform.windows:
         artifact_name = Artifact_names.windows
+    else:
+        artifact_name = Artifact_names.mac
 
     try:
         artifacts = repository.get_artifacts()
@@ -374,6 +378,13 @@ def verify_artifacts_exist(repository, commit_sha: str, log) -> Dict[str, bool]:
         log.info(f"Windows artifact verified for commit {commit_sha[:8]}")
     else:
         log.warning(f"Windows artifact NOT found for commit {commit_sha[:8]}")
+
+    mac_artifact = find_artifact_for_commit(repository, commit_sha, TestPlatform.mac, log)
+    if mac_artifact is not None:
+        result['mac'] = True
+        log.info(f"Mac artifact verified for commit {commit_sha[:8]}")
+    else:
+        log.warning(f"Mac artifact NOT found for commit {commit_sha[:8]}")
 
     return result
 
@@ -447,6 +458,11 @@ def start_platforms(repository, delay=None, platform=None) -> None:
             log.info('Define process to run Windows GCP instances')
             gcp_instance(app, db, TestPlatform.windows, repository, delay)
             log.info('Windows GCP instances process kicked off')
+
+        if platform is None or platform == TestPlatform.mac:
+            log.info('Define process to run Mac GCP instances')
+            gcp_instance(app, db, TestPlatform.mac, repository, delay)
+            log.info('Mac GCP instances process kicked off')
 
 
 def get_running_instances(compute, project, zone) -> list:
@@ -689,6 +705,7 @@ def mark_test_failed(db, test, repository, message: str) -> bool:
 WORKFLOW_FILES = {
     "Build CCExtractor on Linux": ".github/workflows/build_linux.yml",
     "Build CCExtractor on Windows": ".github/workflows/build_windows.yml",
+    "Build CCExtractor on Mac": ".github/workflows/build_mac.yml",
 }
 
 # Cache for workflow path filters (refreshed periodically)
@@ -823,8 +840,10 @@ def _diagnose_missing_artifact(repository, commit_sha: str, platform, log) -> tu
     """
     if platform == TestPlatform.linux:
         expected_workflow = Workflow_builds.LINUX
-    else:
+    elif platform == TestPlatform.windows:
         expected_workflow = Workflow_builds.WINDOWS
+    else:
+        expected_workflow = Workflow_builds.MAC
 
     # First, check if the workflow will even run based on path filters
     will_run = _will_workflow_run_for_commit(repository, commit_sha, expected_workflow, log)
@@ -1023,7 +1042,7 @@ def start_test(compute, app, db, repository: Repository.Repository, test, bot_to
             should_write_xml = True
             entry = etree.SubElement(single_test, 'entry', id=str(regression_test.id))
             command = etree.SubElement(entry, 'command')
-            command.text = regression_test.command
+            command.text = f"{regression_test.command} --regression-test-id {regression_test.id}"
             input_node = etree.SubElement(entry, 'input', type=regression_test.input_type.value)
             # Need a path that is relative to the folder we provide inside the CI environment.
             input_node.text = regression_test.sample.filename
@@ -1208,6 +1227,16 @@ def create_instance(compute, project, zone, test, reportURL) -> Dict:
             {'key': 'windows-startup-script-ps1', 'value': startup_script},
             {'key': 'service_account', 'value': service_account},
             {'key': 'rclone_conf', 'value': rclone_conf},
+            {'key': 'reportURL', 'value': reportURL},
+            {'key': 'bucket', 'value': config.get('GCS_BUCKET_NAME', '')}
+        ]
+    elif test.platform == TestPlatform.mac:
+        image_response = compute.images().getFromFamily(project=config.get('MAC_INSTANCE_PROJECT_NAME', ''),
+                                                        family=config.get('MAC_INSTANCE_FAMILY_NAME', '')).execute()
+        startup_script = open(os.path.join(config.get('INSTALL_FOLDER', ''), 'install', 'ci-vm',
+                                           'ci-mac', 'startup-script.sh'), 'r').read()
+        metadata_items = [
+            {'key': 'startup-script', 'value': startup_script},
             {'key': 'reportURL', 'value': reportURL},
             {'key': 'bucket', 'value': config.get('GCS_BUCKET_NAME', '')}
         ]
@@ -2339,6 +2368,10 @@ def progress_reporter(test_id, token):
             elif request.form['type'] == 'finish':
                 log.info(f'[PROGRESS_REPORTER][Test: {test_id}] Test finished')
                 finish_type_request(log, test_id, test, request)
+
+            elif request.form['type'] == 'artifact_update':
+                log.info(f'[PROGRESS_REPORTER][Test: {test_id}] Artifact update')
+                artifact_update_request(log, test_id, request)
             else:
                 return "FAIL"
 
@@ -2698,13 +2731,61 @@ def finish_type_request(log, test_id, test, request):
     """
     log.debug(f"Finish for {test_id}/{request.form['test_id']}")
     regression_test = RegressionTest.query.filter(RegressionTest.id == request.form['test_id']).first()
-    result = TestResult(
-        test.id, regression_test.id, request.form['runTime'],
-        request.form['exitCode'], regression_test.expected_rc
-    )
-    g.db.add(result)
+    
+    # Check if result already exists (e.g. created by artifact update)
+    result = TestResult.query.filter(and_(
+        TestResult.test_id == test.id,
+        TestResult.regression_test_id == regression_test.id
+    )).first()
+
+    if result:
+        result.runtime = request.form['runTime']
+        result.exit_code = request.form['exitCode']
+        result.expected_rc = regression_test.expected_rc
+    else:
+        result = TestResult(
+            test.id, regression_test.id, request.form['runTime'],
+            request.form['exitCode'], regression_test.expected_rc
+        )
+        g.db.add(result)
+        
     if not safe_db_commit(g.db, f"saving test result for test {test_id}"):
         log.error(f"Could not save the results for test {test_id}")
+
+
+def artifact_update_request(log, test_id, request):
+    """
+    Handle artifact update request type for progress reporter.
+
+    :param log: logger
+    :param test_id: The id of the test
+    :param request: Request parameters
+    """
+    regression_id = request.form['regression_test_id']
+    artifact_path = request.form['artifact_path']
+    
+    log.debug(f"Artifact update for {test_id}/{regression_id}: {artifact_path}")
+    
+    result = TestResult.query.filter(and_(
+        TestResult.test_id == test_id,
+        TestResult.regression_test_id == regression_id
+    )).first()
+    
+    if result:
+        result.artifact_path = artifact_path
+    else:
+        # Create partial result
+        # We need expected_rc, so fetch regression test
+        regression_test = RegressionTest.query.filter(RegressionTest.id == regression_id).first()
+        if not regression_test:
+            log.error(f"Regression test {regression_id} not found")
+            return
+            
+        result = TestResult(test_id, regression_id, 0, 0, regression_test.expected_rc)
+        result.artifact_path = artifact_path
+        g.db.add(result)
+        
+    safe_db_commit(g.db, f"saving artifact path for test {test_id}")
 
 
 def set_avg_time(platform, process_type: str, time_taken: int) -> None:
@@ -3024,7 +3105,10 @@ def add_customized_regression_tests(test_id) -> None:
     :param test_id: id of the test
     :type test_id: int
     """
-    active_regression_tests = RegressionTest.query.filter(RegressionTest.active == 1).all()
+    # Run only active tests
+    active_regression_tests = RegressionTest.query.filter(RegressionTest.status == RegressionTestStatus.active).all()
+    # If we want to run 'never_worked' tests but not fail on them, we'd need more logic here.
+    # For now, let's strictly follow the "active" definition for the main suite.
     for regression_test in active_regression_tests:
         g.log.debug(f'Adding RT #{regression_test.id} to test {test_id}')
         customized_test = CustomizedTest(test_id, regression_test.id)

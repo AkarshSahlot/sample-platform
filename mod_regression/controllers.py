@@ -12,7 +12,7 @@ from mod_regression.forms import (AddCategoryForm, AddCorrectOutputForm,
                                   RemoveCorrectOutputForm)
 from mod_regression.models import (Category, InputType, OutputType,
                                    RegressionTest, RegressionTestOutput,
-                                   RegressionTestOutputFiles)
+                                   RegressionTestOutputFiles, RegressionTestStatus)
 from mod_sample.models import Sample, Tag
 from mod_test.models import TestResultFile
 from utility import serve_file_download
@@ -159,6 +159,7 @@ def test_edit(regression_id):
         test.expected_rc = form.expected_rc.data
         test.input_type = InputType.from_string(form.input_type.data)
         test.output_type = OutputType.from_string(form.output_type.data)
+        test.status = RegressionTestStatus.from_string(form.status.data)
         test.description = form.description.data
 
         g.db.commit()
@@ -173,6 +174,7 @@ def test_edit(regression_id):
         form.expected_rc.data = test.expected_rc
         form.input_type.data = test.input_type.value
         form.output_type.data = test.output_type.value
+        form.status.data = test.status.value
         form.description.data = test.description
 
     return {'form': form, 'regression_id': regression_id}
@@ -194,11 +196,18 @@ def toggle_active_status(regression_id):
     if regression_test is None:
         g.log.error(f'requested regression test with id: {regression_id} not found!')
         abort(404)
-    regression_test.active = not regression_test.active
+    
+    # Toggle logic: If active -> inactive, if anything else -> active
+    current_status = regression_test.status
+    if current_status == RegressionTestStatus.active:
+        regression_test.status = RegressionTestStatus.inactive
+    else:
+        regression_test.status = RegressionTestStatus.active
+        
     g.db.commit()
     return jsonify({
         "status": "success",
-        "active": str(regression_test.active)
+        "active": str(regression_test.status.value)
     })
 
 
@@ -246,6 +255,7 @@ def test_add():
             expected_rc=form.expected_rc.data,
             input_type=InputType.from_string(form.input_type.data),
             output_type=OutputType.from_string(form.output_type.data),
+            status=RegressionTestStatus.from_string(form.status.data),
             description=form.description.data,
         )
         g.db.add(new_test)
@@ -425,3 +435,42 @@ def output_remove(regression_id):
         g.log.warning(f'Output file with id: {form.output_file.data} deleted!')
         return redirect(url_for('.test_view', regression_id=regression_id))
     return {'form': form, 'regression_id': regression_id}
+
+
+@mod_regression.route('/test/<regression_id>/clone', methods=['GET', 'POST'])
+@login_required
+@check_access_rights([Role.contributor, Role.admin])
+def test_clone(regression_id):
+    """
+    Clone a regression test.
+
+    :param regression_id: The ID of the Regression Test to clone
+    :type regression_id: int
+    :return: redirect to new test edit page or index
+    """
+    test = RegressionTest.query.filter(RegressionTest.id == regression_id).first()
+    if test is None:
+        abort(404)
+
+    # Create new test with same attributes
+    new_test = RegressionTest(
+        sample_id=test.sample_id,
+        command=test.command,
+        input_type=test.input_type,
+        output_type=test.output_type,
+        category_id=test.category_id,
+        expected_rc=test.expected_rc,
+        status=test.status,
+        description=f"Clone of {test.id}: {test.description}"
+    )
+    g.db.add(new_test)
+    
+    # Needs to be part of the category relationship
+    category = Category.query.filter(Category.id == test.category_id).first()
+    category.regression_tests.append(new_test)
+    
+    g.db.commit()
+    
+    flash(f'Regression Test Cloned (New ID: {new_test.id})')
+    # Redirect to edit page of the new test so user can tweak it immediately
+    return redirect(url_for('.test_edit', regression_id=new_test.id))

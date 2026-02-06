@@ -32,6 +32,7 @@ class TestPlatform(DeclEnum):
 
     linux = "linux", "Linux"
     windows = "windows", "Windows"
+    mac = "mac", "Mac"
 
 
 class TestType(DeclEnum):
@@ -333,6 +334,7 @@ class TestResult(Base):
     runtime = Column(Integer)  # Runtime in ms
     exit_code = Column(Integer)
     expected_rc = Column(Integer)
+    artifact_path = Column(Text(), nullable=True)
 
     def __init__(self, test_id, regression_test_id, runtime, exit_code, expected_rc) -> None:
         """

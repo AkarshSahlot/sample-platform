@@ -9,7 +9,10 @@ import shutil
 import traceback
 from typing import Any
 
-import magic
+try:
+    import magic
+except ImportError:
+    magic = None
 import requests
 from flask import (Blueprint, flash, g, make_response, redirect,
                    render_template, request, url_for)
@@ -506,7 +509,10 @@ def upload_ftp(db, path) -> None:
     if remove_forbidden_file(uploaded_file_extension, upload_path, user):
         return
 
-    uploaded_mime_type = magic.from_file(upload_path, mime=True)
+    if magic is not None:
+        uploaded_mime_type = magic.from_file(upload_path, mime=True)
+    else:
+        uploaded_mime_type = mimetypes.guess_type(upload_path)[0] or 'application/octet-stream'
     forbidden_mime_types = ForbiddenMimeType.query.filter(ForbiddenMimeType.mimetype == uploaded_mime_type).first()
     if forbidden_mime_types is not None:
         log.error(f"User {user.name} tried to upload a file with a forbidden MIME type ({uploaded_mime_type})!")

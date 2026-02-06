@@ -79,6 +79,14 @@ class OutputType(DeclEnum):
     report = "report", "Report"
 
 
+class RegressionTestStatus(DeclEnum):
+    """Enumerator types for regression test status."""
+
+    active = "active", "Active"
+    inactive = "inactive", "Inactive"
+    never_worked = "never_worked", "Never Worked"
+
+
 class RegressionTest(Base):
     """Model to store regression tests."""
 
@@ -93,13 +101,15 @@ class RegressionTest(Base):
     categories = relationship('Category', secondary=regressionTestLinkTable, back_populates='regression_tests')
     output_files = relationship('RegressionTestOutput', back_populates='regression_test')
     expected_rc = Column(Integer)
-    active = Column(Boolean(), default=True)
+    status = Column(RegressionTestStatus.db_type(), default=RegressionTestStatus.active)
+    # Keeping active for backward compatibility during migration if needed, but we'll try to drop it or ignore it.
+    # actually, let's just replace it.
     last_passed_on_windows = Column(Integer, ForeignKey('test.id', onupdate="CASCADE", ondelete="SET NULL"))
     last_passed_on_linux = Column(Integer, ForeignKey('test.id', onupdate="CASCADE", ondelete="SET NULL"))
     description = Column(String(length=1024))
 
     def __init__(self, sample_id, command, input_type, output_type, category_id, expected_rc,
-                 active=True, description="") -> None:
+                 status=RegressionTestStatus.active, description="") -> None:
         """
         Parametrized constructor for the RegressionTest model.
 
@@ -115,9 +125,10 @@ class RegressionTest(Base):
         :type category_id: int
         :param expected_rc: The value of the 'expected_rc' field of RegressionTest model
         :type expected_rc: int
-        :param active: The value of the 'active' field of RegressionTest model
-        :type active: bool
-
+        :param status: The value of the 'status' field of RegressionTest model
+        :type status: RegressionTestStatus
+        :param description: Description
+        :type description: str
         """
         self.sample_id = sample_id
         self.command = command
@@ -125,7 +136,7 @@ class RegressionTest(Base):
         self.output_type = output_type
         self.category_id = category_id
         self.expected_rc = expected_rc
-        self.active = active
+        self.status = status
         self.description = description
 
     def __repr__(self) -> str:

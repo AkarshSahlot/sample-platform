@@ -123,6 +123,7 @@
                                             <th class="numeric">Command</th>
                                             <th class="numeric">Runtime (ms)</th>
                                             <th class="numeric">Exit code</th>
+                                            <th class="numeric">Artifacts</th>
                                             <th class="numeric">Result</th>
                                         </tr>
                                     </thead>
@@ -134,6 +135,13 @@
                                                 <td data-title="Command">{{ test.test.command }}</td>
                                                 <td data-title="Runtime (ms)">{{ test.result.runtime }}</td>
                                                 <td data-title="Exit Code">{{ test.result.exit_code }}{{ '' if test.result.exit_code == test.result.expected_rc else ' (Expected '~test.result.expected_rc~')' }}</td>
+                                                <td data-title="Artifacts">
+                                                    {% if test.result and test.result.artifact_path %}
+                                                        <a href="{{ url_for('test.download_artifact', test_id=test.result.test_id, regression_id=test.result.regression_test_id) }}">Download</a>
+                                                    {% else %}
+                                                        -
+                                                    {% endif %}
+                                                </td>
                                                 <td data-title="Result">
                                                     {% for file in test.files -%}
                                                         {% if file.got is not none %}

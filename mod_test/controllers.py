@@ -315,6 +315,43 @@ def latest_commit_info(platform):
     return get_data_for_test(test, f"master {commit_hash}")
 
 
+@mod_test.route('/compare/<commit_hash>')
+@template_renderer()
+def compare_results(commit_hash):
+    """
+    Compare results across platforms for a single commit.
+    """
+    tests = Test.query.filter(Test.commit == commit_hash).all()
+    if not tests:
+        raise TestNotFoundException(f"No tests found for commit {commit_hash}")
+
+    # Group by platform
+    platform_tests = {t.platform: t for t in tests}
+    
+    # Get all unique regression tests across these runs
+    regression_ids = set()
+    for t in tests:
+        regression_ids.update([r.regression_test_id for r in t.results])
+    
+    regression_tests = RegressionTest.query.filter(RegressionTest.id.in_(regression_ids)).all()
+    
+    # Result matrix: rt_id -> { platform -> result }
+    matrix = {}
+    for rt in regression_tests:
+        matrix[rt.id] = {}
+        for platform, test in platform_tests.items():
+            res = next((r for r in test.results if r.regression_test_id == rt.id), None)
+            matrix[rt.id][platform] = res
+
+    return {
+        'commit': commit_hash,
+        'platforms': sorted(platform_tests.keys(), key=lambda x: x.value),
+        'regression_tests': regression_tests,
+        'matrix': matrix,
+        'platform_tests': platform_tests
+    }
+
+
 @mod_test.route('/diff/<test_id>/<regression_test_id>/<output_id>', defaults={'to_view': 1})
 @mod_test.route('/diff/<test_id>/<regression_test_id>/<output_id>/<int:to_view>')
 def generate_diff(test_id: int, regression_test_id: int, output_id: int, to_view: int = 1):
@@ -442,3 +479,32 @@ def stop_test(test_id):
     g.db.commit()
     g.log.info(f"test with id: {test_id} stopped")
     return redirect(url_for('.by_id', test_id=test.id))
+
+
+@mod_test.route('/artifact/<test_id>/<regression_id>')
+@login_required
+def download_artifact(test_id, regression_id):
+    """
+    Download the artifact for a specific test result.
+
+    :param test_id: id of the test run
+    :param regression_id: id of the regression test
+    """
+    result = TestResult.query.filter(and_(
+        TestResult.test_id == test_id,
+        TestResult.regression_test_id == regression_id
+    )).first()
+
+    if result is not None and result.artifact_path is not None:
+        # artifact_path is stored as "artifacts/testid/filename.zip"
+        # We need to pass it to serve_file_download which expects file_folder, sub_folder, filename
+        # Bucket structure: TestResults/artifacts/testid/filename.zip
+        
+        # We assume artifact_path is relative to TestResults
+        path_in_bucket = result.artifact_path
+        filename = os.path.basename(path_in_bucket)
+        subdir = os.path.dirname(path_in_bucket) # e.g. artifacts/123
+        
+        return serve_file_download(filename, 'TestResults', subdir)
+
+    raise TestNotFoundException(f"Artifact for Test {test_id} Regression {regression_id} not found")

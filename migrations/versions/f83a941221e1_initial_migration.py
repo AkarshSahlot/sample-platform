@@ -1,15 +1,17 @@
-"""empty message
+"""Initial migration
 
-Revision ID: 6b335fbd58ab
+Revision ID: f83a941221e1
 Revises: 
-Create Date: 2019-06-13 16:15:48.053440
+Create Date: 2026-02-06 20:58:48.556662
 
 """
-import sqlalchemy as sa
 from alembic import op
+import sqlalchemy as sa
+import database
+
 
 # revision identifiers, used by Alembic.
-revision = '6b335fbd58ab'
+revision = 'f83a941221e1'
 down_revision = None
 branch_labels = None
 depends_on = None
@@ -64,7 +66,7 @@ def upgrade():
     )
     op.create_table('maintenance_mode',
     sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('platform', sa.Enum('linux', 'windows'), nullable=False),
+    sa.Column('platform', database.DeclEnumType(length=50), nullable=False),
     sa.Column('disabled', sa.Boolean(), nullable=False),
     sa.PrimaryKeyConstraint('id'),
     mysql_engine='InnoDB'
@@ -72,6 +74,14 @@ def upgrade():
     op.create_table('mimetype_forbidden',
     sa.Column('mimetype', sa.String(length=64), nullable=False),
     sa.PrimaryKeyConstraint('mimetype'),
+    mysql_engine='InnoDB'
+    )
+    op.create_table('pending_deletion',
+    sa.Column('vm_name', sa.String(length=64), nullable=False),
+    sa.Column('operation_name', sa.String(length=128), nullable=False),
+    sa.Column('created_at', sa.DateTime(), nullable=False),
+    sa.Column('retry_count', sa.Integer(), nullable=False),
+    sa.PrimaryKeyConstraint('vm_name'),
     mysql_engine='InnoDB'
     )
     op.create_table('sample',
@@ -83,13 +93,24 @@ def upgrade():
     sa.UniqueConstraint('sha'),
     mysql_engine='InnoDB'
     )
+    op.create_table('tag',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('name', sa.String(length=64), nullable=False),
+    sa.Column('description', sa.String(length=1024), nullable=True),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('name'),
+    mysql_engine='InnoDB'
+    )
+    with op.batch_alter_table('tag', schema=None) as batch_op:
+        batch_op.create_index('tag_name_index', ['name'], unique=False)
+
     op.create_table('user',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('name', sa.String(length=50), nullable=True),
     sa.Column('email', sa.String(length=255), nullable=True),
     sa.Column('github_token', sa.Text(), nullable=True),
     sa.Column('password', sa.String(length=255), nullable=False),
-    sa.Column('role', sa.Enum('admin', 'user', 'contributor', 'tester'), nullable=True),
+    sa.Column('role', database.DeclEnumType(length=50), nullable=True),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('email'),
     sa.UniqueConstraint('name'),
@@ -98,7 +119,7 @@ def upgrade():
     op.create_table('ftpd',
     sa.Column('user_id', sa.Integer(), nullable=False),
     sa.Column('user_name', sa.String(length=32), nullable=False),
-    sa.Column('status', sa.Enum('0', '1'), nullable=False),
+    sa.Column('status', database.DeclEnumType(length=50), nullable=False),
     sa.Column('password', sa.String(length=64), nullable=False),
     sa.Column('dir', sa.String(length=128), nullable=False),
     sa.Column('ip_access', sa.String(length=16), nullable=False),
@@ -107,18 +128,6 @@ def upgrade():
     sa.Column('gid', sa.Integer(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['user.id'], onupdate='CASCADE', ondelete='RESTRICT'),
     sa.PrimaryKeyConstraint('user_id'),
-    mysql_engine='InnoDB'
-    )
-    op.create_table('regression_test',
-    sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('sample_id', sa.Integer(), nullable=True),
-    sa.Column('command', sa.Text(), nullable=False),
-    sa.Column('input_type', sa.Enum('file', 'stdin', 'udp'), nullable=True),
-    sa.Column('output_type', sa.Enum('file', 'null', 'tcp', 'cea708', 'multiprogram', 'stdout', 'report'), nullable=True),
-    sa.Column('expected_rc', sa.Integer(), nullable=True),
-    sa.Column('active', sa.Boolean(), nullable=True),
-    sa.ForeignKeyConstraint(['sample_id'], ['sample.id'], onupdate='CASCADE', ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id'),
     mysql_engine='InnoDB'
     )
     op.create_table('sample_extra',
@@ -142,10 +151,17 @@ def upgrade():
     sa.PrimaryKeyConstraint('id'),
     mysql_engine='InnoDB'
     )
+    op.create_table('sample_tag_association',
+    sa.Column('sample_id', sa.Integer(), nullable=False),
+    sa.Column('tag_id', sa.Integer(), nullable=False),
+    sa.ForeignKeyConstraint(['sample_id'], ['sample.id'], ),
+    sa.ForeignKeyConstraint(['tag_id'], ['tag.id'], ),
+    sa.PrimaryKeyConstraint('sample_id', 'tag_id')
+    )
     op.create_table('test',
     sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('platform', sa.Enum('linux', 'windows'), nullable=False),
-    sa.Column('test_type', sa.Enum('commit', 'pr'), nullable=False),
+    sa.Column('platform', database.DeclEnumType(length=50), nullable=False),
+    sa.Column('test_type', database.DeclEnumType(length=50), nullable=False),
     sa.Column('token', sa.String(length=64), nullable=True),
     sa.Column('fork_id', sa.Integer(), nullable=True),
     sa.Column('branch', sa.Text(), nullable=False),
@@ -161,7 +177,7 @@ def upgrade():
     sa.Column('user_id', sa.Integer(), nullable=True),
     sa.Column('sample_id', sa.Integer(), nullable=True),
     sa.Column('version_id', sa.Integer(), nullable=True),
-    sa.Column('platform', sa.Enum('linux', 'windows', 'mac', 'bsd'), nullable=False),
+    sa.Column('platform', database.DeclEnumType(length=50), nullable=False),
     sa.Column('parameters', sa.Text(), nullable=False),
     sa.Column('notes', sa.Text(), nullable=False),
     sa.ForeignKeyConstraint(['sample_id'], ['sample.id'], onupdate='CASCADE', ondelete='CASCADE'),
@@ -189,6 +205,64 @@ def upgrade():
     sa.UniqueConstraint('sha'),
     mysql_engine='InnoDB'
     )
+    op.create_table('gcp_instance',
+    sa.Column('name', sa.String(length=64), nullable=False),
+    sa.Column('test_id', sa.Integer(), nullable=True),
+    sa.Column('timestamp', sa.DateTime(), nullable=False),
+    sa.Column('timestamp_prep_finished', sa.DateTime(), nullable=True),
+    sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='RESTRICT'),
+    sa.PrimaryKeyConstraint('name'),
+    mysql_engine='InnoDB'
+    )
+    op.create_table('regression_test',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('sample_id', sa.Integer(), nullable=True),
+    sa.Column('command', sa.Text(), nullable=False),
+    sa.Column('input_type', database.DeclEnumType(length=50), nullable=True),
+    sa.Column('output_type', database.DeclEnumType(length=50), nullable=True),
+    sa.Column('expected_rc', sa.Integer(), nullable=True),
+    sa.Column('status', database.DeclEnumType(length=50), nullable=True),
+    sa.Column('last_passed_on_windows', sa.Integer(), nullable=True),
+    sa.Column('last_passed_on_linux', sa.Integer(), nullable=True),
+    sa.Column('description', sa.String(length=1024), nullable=True),
+    sa.ForeignKeyConstraint(['last_passed_on_linux'], ['test.id'], onupdate='CASCADE', ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['last_passed_on_windows'], ['test.id'], onupdate='CASCADE', ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['sample_id'], ['sample.id'], onupdate='CASCADE', ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id'),
+    mysql_engine='InnoDB'
+    )
+    op.create_table('test_fork',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('user_id', sa.Integer(), nullable=True),
+    sa.Column('test_id', sa.Integer(), nullable=True),
+    sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='RESTRICT'),
+    sa.ForeignKeyConstraint(['user_id'], ['user.id'], onupdate='CASCADE', ondelete='RESTRICT'),
+    sa.PrimaryKeyConstraint('id'),
+    mysql_engine='InnoDB'
+    )
+    op.create_table('test_progress',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('test_id', sa.Integer(), nullable=True),
+    sa.Column('status', database.DeclEnumType(length=50), nullable=False),
+    sa.Column('timestamp', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('message', sa.Text(), nullable=False),
+    sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id'),
+    mysql_engine='InnoDB'
+    )
+    op.create_table('bisect_job',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('regression_test_id', sa.Integer(), nullable=True),
+    sa.Column('good_commit', sa.String(length=64), nullable=False),
+    sa.Column('bad_commit', sa.String(length=64), nullable=False),
+    sa.Column('current_commit', sa.String(length=64), nullable=True),
+    sa.Column('status', database.DeclEnumType(length=50), nullable=True),
+    sa.Column('result', sa.Text(), nullable=True),
+    sa.Column('last_processed', sa.DateTime(), nullable=True),
+    sa.ForeignKeyConstraint(['regression_test_id'], ['regression_test.id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id'),
+    mysql_engine='InnoDB'
+    )
     op.create_table('customized_test',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('test_id', sa.Integer(), nullable=True),
@@ -196,14 +270,6 @@ def upgrade():
     sa.ForeignKeyConstraint(['regression_id'], ['regression_test.id'], onupdate='CASCADE', ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='RESTRICT'),
     sa.PrimaryKeyConstraint('id'),
-    mysql_engine='InnoDB'
-    )
-    op.create_table('kvm',
-    sa.Column('name', sa.String(length=64), nullable=False),
-    sa.Column('test_id', sa.Integer(), nullable=True),
-    sa.Column('timestamp', sa.DateTime(), nullable=False),
-    sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='RESTRICT'),
-    sa.PrimaryKeyConstraint('name'),
     mysql_engine='InnoDB'
     )
     op.create_table('regression_test_category',
@@ -223,34 +289,24 @@ def upgrade():
     sa.PrimaryKeyConstraint('id'),
     mysql_engine='InnoDB'
     )
-    op.create_table('test_fork',
-    sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('user_id', sa.Integer(), nullable=True),
-    sa.Column('test_id', sa.Integer(), nullable=True),
-    sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='RESTRICT'),
-    sa.ForeignKeyConstraint(['user_id'], ['user.id'], onupdate='CASCADE', ondelete='RESTRICT'),
-    sa.PrimaryKeyConstraint('id'),
-    mysql_engine='InnoDB'
-    )
-    op.create_table('test_progress',
-    sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('test_id', sa.Integer(), nullable=True),
-    sa.Column('status', sa.Enum('preparation', 'building', 'testing', 'completed', 'canceled'), nullable=False),
-    sa.Column('timestamp', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('message', sa.Text(), nullable=False),
-    sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id'),
-    mysql_engine='InnoDB'
-    )
     op.create_table('test_result',
     sa.Column('test_id', sa.Integer(), nullable=False),
     sa.Column('regression_test_id', sa.Integer(), nullable=False),
     sa.Column('runtime', sa.Integer(), nullable=True),
     sa.Column('exit_code', sa.Integer(), nullable=True),
     sa.Column('expected_rc', sa.Integer(), nullable=True),
+    sa.Column('artifact_path', sa.Text(), nullable=True),
     sa.ForeignKeyConstraint(['regression_test_id'], ['regression_test.id'], onupdate='CASCADE', ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['test_id'], ['test.id'], onupdate='CASCADE', ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('test_id', 'regression_test_id'),
+    mysql_engine='InnoDB'
+    )
+    op.create_table('regression_test_output_files',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('file_hashes', sa.Text(), nullable=True),
+    sa.Column('regression_test_output_id', sa.Integer(), nullable=True),
+    sa.ForeignKeyConstraint(['regression_test_output_id'], ['regression_test_output.id'], onupdate='CASCADE', ondelete='RESTRICT'),
+    sa.PrimaryKeyConstraint('id'),
     mysql_engine='InnoDB'
     )
     op.create_table('test_result_file',
@@ -271,23 +327,31 @@ def upgrade():
 def downgrade():
     # ### commands auto generated by Alembic - please adjust! ###
     op.drop_table('test_result_file')
+    op.drop_table('regression_test_output_files')
     op.drop_table('test_result')
-    op.drop_table('test_progress')
-    op.drop_table('test_fork')
     op.drop_table('regression_test_output')
     op.drop_table('regression_test_category')
-    op.drop_table('kvm')
     op.drop_table('customized_test')
+    op.drop_table('bisect_job')
+    op.drop_table('test_progress')
+    op.drop_table('test_fork')
+    op.drop_table('regression_test')
+    op.drop_table('gcp_instance')
     op.drop_table('upload_queue')
     op.drop_table('upload_log')
     op.drop_table('upload')
     op.drop_table('test')
+    op.drop_table('sample_tag_association')
     op.drop_table('sample_issue')
     op.drop_table('sample_extra')
-    op.drop_table('regression_test')
     op.drop_table('ftpd')
     op.drop_table('user')
+    with op.batch_alter_table('tag', schema=None) as batch_op:
+        batch_op.drop_index('tag_name_index')
+
+    op.drop_table('tag')
     op.drop_table('sample')
+    op.drop_table('pending_deletion')
     op.drop_table('mimetype_forbidden')
     op.drop_table('maintenance_mode')
     op.drop_table('general_data')

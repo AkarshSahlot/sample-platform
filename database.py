@@ -31,11 +31,12 @@ class Base(DeclarativeBase):
 
 Base.query = None
 db_engine = None
+db_session = None
 
 
 def create_session(db_string: str, drop_tables: bool = False) -> scoped_session:
     """
-    Create a new DB session using the scoped_session that SQLAlchemy provides.
+    Create or return the existing DB session using the scoped_session that SQLAlchemy provides.
 
     :param db_string: The connection string.
     :type db_string: str
@@ -44,12 +45,9 @@ def create_session(db_string: str, drop_tables: bool = False) -> scoped_session:
     :return: A SQLAlchemy session object
     :rtype: sqlalchemy.orm.scoped_session
     """
-    import os
-    global db_engine, Base
+    global db_engine, db_session, Base
 
     try:
-        # Only create engine if it doesn't exist
-        # For SQLite in-memory, we must reuse the engine to share the database
         if db_engine is None:
             # For SQLite in-memory databases, use StaticPool to share connection
             if db_string == 'sqlite:///:memory:':
@@ -60,13 +58,14 @@ def create_session(db_string: str, drop_tables: bool = False) -> scoped_session:
                 )
             else:
                 db_engine = create_engine(db_string)
-        db_session = scoped_session(sessionmaker(bind=db_engine))
-        Base.query = db_session.query_property()
 
-        if drop_tables:
-            Base.metadata.drop_all(bind=db_engine)
+            db_session = scoped_session(sessionmaker(bind=db_engine))
+            Base.query = db_session.query_property()
 
-        Base.metadata.create_all(bind=db_engine)
+            if drop_tables:
+                Base.metadata.drop_all(bind=db_engine)
+
+            Base.metadata.create_all(bind=db_engine)
 
         return db_session
     except SQLAlchemyError:

@@ -53,3 +53,6 @@ monkeytype.sqlite3
 
 # Test related data
 temp/
+platform.db
+samples/
+.venv/

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Bisect Job {{ job.id }} {{ super() }}{% endblock %}
+{% block body %}
+{{ super() }}
+<h1>Bisect Job {{ job.id }}</h1>
+<p>Status: {{ job.status.description }}</p>
+<p>Test: {{ job.regression_test_id }}</p>
+<p>Good Commit: {{ job.good_commit }}</p>
+<p>Bad Commit: {{ job.bad_commit }}</p>
+{% if job.current_commit %}
+<p>Current Commit: {{ job.current_commit }}</p>
+{% endif %}
+{% endblock %}

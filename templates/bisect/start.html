@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Start Bisect {{ super() }}{% endblock %}
+{% block body %}
+{{ super() }}
+<h1>Start Bisect for Test {{ test.id }}</h1>
+<form method="post">
+    {{ form.csrf_token }}
+    <div>
+        {{ macros.render_field(form.good_commit) }}
+    </div>
+    <div>
+        {{ macros.render_field(form.bad_commit) }}
+    </div>
+    <div>
+        {{ macros.render_field(form.submit) }}
+    </div>
+</form>
+{% endblock %}

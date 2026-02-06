@@ -113,6 +113,90 @@ reportURL=$(curl http://metadata/computeMetadata/v1/instance/attributes/reportUR
 userAgent="CCX/CI_BOT"
 logFile="${reportFolder}/log.html"
 
+# Create wrapper script
+cat << 'EOF' > ccextractor_wrapper.sh
+#!/bin/bash
+# Wrapper to capture artifacts for AI-friendly testing
+
+# Get TEST_ID from hostname if not set
+if [ -z "$TEST_ID" ]; then
+    HOSTNAME=$(curl -s "http://metadata.google.internal/computeMetadata/v1/instance/hostname" -H "Metadata-Flavor: Google")
+    SHORT_HOSTNAME=${HOSTNAME%%.*}
+    IFS='-' read -ra PARTS <<< "$SHORT_HOSTNAME"
+    # Assuming format platform-id
+    TEST_ID=${PARTS[1]}
+fi
+
+REPORT_URL=$(curl -s http://metadata/computeMetadata/v1/instance/attributes/reportURL -H "Metadata-Flavor: Google")
+
+# Parse arguments to find regression_test_id and build new args
+ARGS=("$@")
+NEW_ARGS=()
+REGRESSION_ID=""
+prev_arg=""
+
+for arg in "${ARGS[@]}"; do
+    if [[ "$prev_arg" == "--regression-test-id" ]]; then
+        REGRESSION_ID="$arg"
+        prev_arg=""
+        continue
+    fi
+    
+    if [[ "$arg" == "--regression-test-id" ]]; then
+        prev_arg="$arg"
+        continue
+    fi
+    
+    NEW_ARGS+=("$arg")
+done
+
+# Artifact setup
+ARTIFACT_DIR="/repository/TestResults/artifacts/$TEST_ID"
+mkdir -p "$ARTIFACT_DIR"
+
+# Sample name logic
+INPUT_FILE="unknown"
+for arg in "${NEW_ARGS[@]}"; do
+    if [[ "$arg" == *.ts ]] || [[ "$arg" == *.mpg ]] || [[ "$arg" == *.mkv ]] || [[ "$arg" == *.mp4 ]] || [[ "$arg" == *.bin ]] || [[ "$arg" == *.srt ]] || [[ "$arg" == *.txt ]]; then
+        INPUT_FILE=$(basename "$arg")
+        break
+    fi
+done
+
+# Timestamp
+TIMESTAMP=$(date +%s%N)
+ZIP_NAME="${REGRESSION_ID}_${INPUT_FILE}_${TIMESTAMP}.zip"
+WORK_DIR="/tmp/run_${TIMESTAMP}"
+mkdir -p "$WORK_DIR"
+
+# Copy binary
+cp "./ccextractor" "$WORK_DIR/"
+echo "$@" > "$WORK_DIR/original_args.txt"
+echo "${NEW_ARGS[@]}" > "$WORK_DIR/actual_args.txt"
+
+# Run CCExtractor
+./ccextractor "${NEW_ARGS[@]}" > "$WORK_DIR/stdout.txt" 2> "$WORK_DIR/stderr.txt"
+EXIT_CODE=$?
+
+# Replay output
+cat "$WORK_DIR/stdout.txt"
+cat "$WORK_DIR/stderr.txt" >&2
+
+# Zip
+# Copy input file if possible? (Simulate by just collecting files in WORK_DIR)
+zip -q -r "$WORK_DIR/${ZIP_NAME}" "$WORK_DIR"
+mv "$WORK_DIR/${ZIP_NAME}" "$ARTIFACT_DIR/"
+
+# Upload info to server
+if [ -n "$REGRESSION_ID" ] && [ -n "$REPORT_URL" ]; then
+    ARTIFACT_REL_PATH="artifacts/$TEST_ID/$ZIP_NAME"
+    curl -s -X POST -F "type=artifact_update" -F "test_id=$TEST_ID" -F "regression_test_id=$REGRESSION_ID" -F "artifact_path=$ARTIFACT_REL_PATH" "$REPORT_URL" > /dev/null
+fi
+
+exit $EXIT_CODE
+EOF
+chmod +x ccextractor_wrapper.sh
+
 postStatus "preparation" "Loaded variables, created log file and checking for CCExtractor build artifact"
 
 if [ -e "${dstDir}/ccextractor" ]; then
@@ -125,7 +209,7 @@ if [ -e "${dstDir}/ccextractor" ]; then
         echo "=== End Version Info ===" >> "${logFile}"
         postStatus "testing" "Running tests"
         executeCommand cd ${suiteDstDir}
-        executeCommand ${tester} --debug --entries "${testFile}" --executable "ccextractor" --tempfolder "${tempFolder}" --timeout 600 --reportfolder "${reportFolder}" --resultfolder "${resultFolder}" --samplefolder "${sampleFolder}" --method Server --url "${reportURL}"
+        executeCommand ${tester} --debug --entries "${testFile}" --executable "./ccextractor_wrapper.sh" --tempfolder "${tempFolder}" --timeout 600 --reportfolder "${reportFolder}" --resultfolder "${resultFolder}" --samplefolder "${sampleFolder}" --method Server --url "${reportURL}"
         sendLogFile
         postStatus "completed" "Ran all tests"
 

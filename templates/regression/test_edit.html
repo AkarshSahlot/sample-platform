@@ -8,7 +8,8 @@
     <div class="column medium-9">
         <h1>Regression Test Edit</h1>
         <p>Editing regression test with id {{ regression_id }}</p>
-        <form method="post" name="EditTestForm" id="EditTestForm" action="{{ url_for('.test_edit', regression_id=regression_id) }}">
+        <form method="post" name="EditTestForm" id="EditTestForm"
+            action="{{ url_for('.test_edit', regression_id=regression_id) }}">
             {{ form.csrf_token }}
             {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
@@ -55,6 +56,9 @@
                 </div>
                 <div class="medium-12 columns">
                     {{ macros.render_field(form.expected_rc) }}
+                </div>
+                <div class="medium-12 columns">
+                    {{ macros.render_field(form.status) }}
                 </div>
                 <div class="medium-12 columns">
                     {{ macros.render_field(form.submit) }}

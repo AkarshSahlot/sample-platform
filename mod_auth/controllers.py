@@ -205,7 +205,7 @@ def github_callback():
             'code': request.args['code']
         }
         headers = {'Accept': 'application/json'}
-        r = requests.post(url, params=payload, headers=headers)
+        r = requests.post(url, data=payload, headers=headers)
         response = r.json()
 
         if 'access_token' in response:
@@ -213,7 +213,7 @@ def github_callback():
             user.github_token = response['access_token']
             g.db.commit()
         else:
-            g.log.error("GitHub didn't return an access token")
+            g.log.error(f"GitHub didn't return an access token. Response: {response}")
 
         return redirect(url_for('auth.manage'))
 
@@ -360,6 +360,11 @@ def signup() -> Dict[str, SignupForm]:
                 "text": message
             }):
                 flash('Email sent for verification purposes. Please check your mailbox', 'success')
+                form = SignupForm(None)
+            elif app.debug:
+                signup_url = url_for('.complete_signup', email=form.email.data, expires=expires, mac=hmac_hash, _external=True)
+                g.log.info(f"DEBUG SIGNUP URL: {signup_url}")
+                flash(f'DEBUG: Email failed! Use this link to complete signup: {signup_url}', 'success')
                 form = SignupForm(None)
             else:
                 flash('Could not send email', 'error-message')

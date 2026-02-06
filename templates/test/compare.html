@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+
+{% block title %}Cross-platform Comparison for {{ commit[:7] }} {{ super() }}{% endblock %}
+
+{% block styles %}
+{{ super() }}
+<style>
+    .mismatch {
+        background-color: #ffdce0 !important;
+    }
+
+    .platform-header {
+        text-align: center;
+        font-weight: bold;
+    }
+
+    .result-cell {
+        text-align: center;
+    }
+
+    .pass {
+        color: green;
+        font-weight: bold;
+    }
+
+    .fail {
+        color: red;
+        font-weight: bold;
+    }
+</style>
+{% endblock %}
+
+{% block body %}
+{{ super() }}
+<br />
+<div class="grid-x grid-padding-x">
+    <div class="cell">
+        <h1>Cross-platform Comparison for Commit {{ commit[:7] }}</h1>
+        <p>Comparing results across: {% for p in platforms %}{{ p.description }}{% if not loop.last %}, {% endif %}{%
+            endfor %}</p>
+
+        <table class="striped hover">
+            <thead>
+                <tr>
+                    <th>Regression ID</th>
+                    <th>Sample</th>
+                    {% for p in platforms %}
+                    <th class="platform-header">{{ p.description }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for rt in regression_tests %}
+                {% set results_list = [] %}
+                {% for p in platforms %}
+                {% set res = matrix[rt.id][p] %}
+                {% if res %}
+                {% do results_list.append(res.exit_code == res.expected_rc) %}
+                {% else %}
+                {% do results_list.append(None) %}
+                {% endif %}
+                {% endfor %}
+
+                {# Check for mismatch: are there different boolean results? #}
+                {% set is_mismatch = false %}
+                {% if results_list|unique|list|length > 1 %}
+                {% set is_mismatch = true %}
+                {% endif %}
+
+                <tr class="{{ 'mismatch' if is_mismatch else '' }}">
+                    <td><a href="{{ url_for('regression.test_view', regression_id=rt.id) }}">{{ rt.id }}</a></td>
+                    <td>{{ rt.sample.sha[:10] }}</td>
+                    {% for p in platforms %}
+                    <td class="result-cell">
+                        {% set res = matrix[rt.id][p] %}
+                        {% if res %}
+                        <a href="{{ url_for('test.by_id', test_id=res.test_id) }}">
+                            {% if res.exit_code == res.expected_rc %}
+                            <span class="pass">PASS</span>
+                            {% else %}
+                            <span class="fail">FAIL</span> (RC: {{ res.exit_code }})
+                            {% endif %}
+                        </a>
+                        {% else %}
+                        <span class="warning">N/A</span>
+                        {% endif %}
+                    </td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
